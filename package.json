@@ -1,8 +1,8 @@
 {
   "name": "remote-server-cleaner",
   "displayName": "Remote SSH Version Cleaner",
-  "description": "Preview and remove obsolete VS Code Stable server installations on connected Linux hosts.",
-  "version": "0.5.8",
+  "description": "Preview and remove obsolete VS Code Stable servers and old Codex extension versions on connected Linux hosts.",
+  "version": "0.6.3",
   "publisher": "amar-micro",
   "engines": {
     "vscode": "^1.85.0"
@@ -50,11 +50,15 @@
   },
   "files": [
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     "assets/cleaner-icon.png",
     "assets/status-bar-button.png",
     "assets/webview.css",
     "src/cleaner.js",
-    "src/extension.js"
+    "src/codex.js",
+    "src/codex-view.js",
+    "src/extension.js",
+    "src/view-helpers.js"
   ]
 }

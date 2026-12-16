@@ -2,49 +2,102 @@
 
 <img src="assets/cleaner-icon.png" alt="Remote SSH Version Cleaner app icon" width="88" height="88">
 
-Clean obsolete VS Code Stable server versions from Linux hosts connected through Remote SSH. Review exact paths and confirm removal using the **Clean Up VS Code** status-bar button.
+Free disk space on Linux hosts you use through Remote SSH. Remove obsolete VS Code Stable servers and old Codex extension versions from one page, after reviewing the exact paths.
+
+- **VS Code servers:** old server folders, launcher files and legacy folders left behind by VS Code updates.
+- **Codex:** old copies of the Codex extension and their cached downloads, which can take more than 1 GB per version.
+- **Nothing is deleted automatically.** Every cleanup needs a review and a confirmation.
 
 ## Where to find it
 
-After installation, connect to a Linux host using **Remote SSH**. A **Clean Up VS Code** button appears in the bottom-left status bar. Click it to review old server versions before confirming removal.
+Connect to a Linux host using **Remote SSH**. A **Clean Up VS Code** button appears in the bottom-left status bar.
 
 <img src="assets/status-bar-button.png" alt="Bottom-left VS Code status bar showing the SSH connection indicator and Clean Up VS Code button" width="760">
 
-The button text uses your theme’s warning color when a startup scan finds removable entries. Hover to see separate counts for server folders, launcher files, and legacy folders. It returns to the normal color when none are removable; a failed check is identified in the tooltip. Opening the view, refreshing, and completing cleanup update the result. Checks never delete anything automatically. The scan summary separately counts removable entries and older entries protected by running processes. Running old entries do not block cleanup of other removable entries. A running process can remain after its VS Code window closes; refresh after it exits. Unrecognized entries are reported separately and preserved.
+The button uses your theme’s warning color when something needs attention. Hover over it for details. If the status bar is hidden, enable **View → Appearance → Status Bar**.
 
-If the status bar is hidden, enable **View → Appearance → Status Bar**. Local windows show **Set Up Server Cleaner** for installation guidance. **Clean Up VS Code** appears in Linux Remote SSH windows.
+On your own computer, in a window that is not connected to a host, the button reads **Cleaner Setup**. It opens installation guidance and never deletes anything.
+
+## Install
+
+1. Install **Remote SSH Version Cleaner** by **amar-micro** from the Marketplace on your Mac, Windows or Linux computer.
+2. Connect to a Linux host using Remote SSH.
+3. In that window, open Extensions, find **Remote SSH Version Cleaner**, and select **Install in SSH: your host**. Reload if requested.
+
+Install it on each host you want to clean. An installation on your own computer does not clean remote hosts.
+
+To install it automatically as you connect to hosts, open **Cleaner Setup → Open Automatic Installation Settings** in a local window. Add `amar-micro.remote-server-cleaner` to **Remote.SSH: Default Extensions**, keeping any existing entries. This does not turn on automatic cleanup.
+
+For a downloaded release, use **Extensions → … → Install from VSIX…** and select `amar-micro-remote-server-cleaner-0.6.3.vsix`.
+
+## Clean up a host
+
+1. Click **Clean Up VS Code** in the status bar.
+2. Choose the **VS Code Servers** or **Codex** card. Each card shows what can be removed.
+3. Check the list. Every entry shows its path and why it is kept or removable.
+4. Click **Review cleanup** or **Review Codex cleanup**.
+5. Confirm the exact paths, or choose **Cancel**.
+
+The page then shows what was removed and a fresh scan of what remains. The two panels have separate confirmations, so cleaning one never deletes the other’s files.
+
+Entries used by running processes are kept and do not block cleanup of the rest. A process can keep running after its VS Code window closes; click **Refresh** once it exits.
+
+## Old Codex versions
+
+Each Codex extension upgrade installs a complete new copy. Old copies can fill a small home directory and stop VS Code from connecting.
+
+The cleaner checks for old copies when a window connects and again after extensions change. It shows a notification when:
+
+- old Codex files can be removed, or
+- an old version may still be in use and less than 3 GB of disk space is free.
+
+If an old version is listed as possibly still in use, reload every VS Code window connected to that host, then click **Refresh**.
+
+Your Codex login, settings and session history in `~/.codex` are never touched.
+
+The cleaner runs inside VS Code, so it cannot help if the disk is already too full for VS Code to connect. In that case, free some space another way first.
 
 ## Why I built this
 
-My Linux servers kept running out of disk space, and old VS Code Remote server versions were part of the problem. I started cleaning them up by hand, then wrote a Bash script to automate it. This extension brings that workflow into VS Code: review what’s installed, see what can be removed, and confirm cleanup without opening a terminal.
-
-## Install and use
-
-1. Install **Remote SSH Version Cleaner** locally on your Mac, Windows or Linux computer. Click **Set Up Server Cleaner** for deployment guidance. Connect to a Linux host using Remote SSH.
-2. Install **Remote SSH Version Cleaner** in that host’s Extensions section. Choose the Marketplace extension published by **amar-micro**. For a downloaded release, use **Extensions → … → Install from VSIX…** and select `amar-micro-remote-server-cleaner-0.5.8.vsix`. Reload if requested.
-3. Click **Clean Up VS Code** in the bottom status bar.
-4. Inspect the installed servers and protection reasons. The removal total breaks down server folders, launcher files, and legacy folders; then click **Review cleanup**.
-5. Confirm the exact paths with **Delete obsolete entries**, or choose **Cancel**. After cleanup, the view shows removed paths and freshly scanned remaining installations.
-
-The cleanup button appears after startup in Linux Remote SSH windows. If hidden, enable **View → Appearance → Status Bar**. Install the extension on each host you want to clean. A local Mac or Windows installation alone does not clean remote servers.
-
-To install the Marketplace release automatically as you connect to SSH hosts, open **Set Up Server Cleaner → Open Automatic Installation Settings** in a local window. Add `amar-micro.remote-server-cleaner` to **Remote.SSH: Default Extensions** in local user settings, preserving existing entries. VS Code handles installation when connecting; disconnected hosts are not deployed to. This does not enable automatic cleanup.
-
-No terminal commands or external runtimes are required for normal use. Cleanup operates only on the currently connected host and account; it does not enumerate SSH configurations or run automatically across hosts.
+My Linux servers kept running out of disk space, and old VS Code Remote server versions were part of the problem. I started cleaning them up by hand, then wrote a Bash script to automate it. This extension brings that workflow into VS Code: review what’s installed, see what can be removed, and confirm cleanup without opening a terminal. Codex cleanup followed when its upgrades filled a home directory and VS Code could no longer start.
 
 ## Cleanup policy
 
-Supports Linux Stable installations in `~/.vscode-server/cli/servers/Stable-<commit>`, associated `code-<commit>` files, and matching legacy `bin/<commit>` directories. Honors `VSCODE_AGENT_FOLDER` when set. Insiders and legacy-only layouts are not supported in this first version.
+Cleanup covers only the connected host and account. No terminal commands or external runtimes are needed.
 
-Keeps every commit of the highest numeric release and server folders referenced by running processes on this server owned by the current account. Running launchers and legacy server folders are protected independently; an old launcher does not protect its matching server folder. Validates installation names, product metadata, directory ancestors, and LRU schema. Malformed launcher names, launcher symlinks, and non-file launcher entries are marked REVIEW and preserved, as are legacy entries without a matching installed server. A regular `code-<40-character commit>` launcher is removable if it is neither for a newest installed server nor detected as running, including when its matching server is no longer installed. Extensions, settings, logs, and persistent data are outside the deletion scope.
+### VS Code servers
 
-Preview changes nothing. Apply requires confirmation, rescans the plan, and checks running commits again before each deletion. Existing `lru.json` gets a timestamped backup and atomic replacement retaining protected installed versions; an absent LRU stays absent. Removal is permanent; LRU backups do not restore deleted servers. If a later deletion fails, earlier deletions are not rolled back; refresh the cleanup view.
+Supports Linux Stable installations in `~/.vscode-server/cli/servers/Stable-<commit>`, associated `code-<commit>` files, and matching legacy `bin/<commit>` directories. Honors `VSCODE_AGENT_FOLDER` when set. Insiders and legacy-only layouts are not supported.
 
-Process detection uses Linux `/proc`. If owned process command lines cannot be inspected, cleanup stops. This is best effort: another client can start a server between the final process check and deletion. Avoid connecting other VS Code clients to the same account while applying cleanup. There is no lock shared with VS Code's installer.
+- **Kept:** every commit of the highest release, and server folders used by your running processes. Running launchers and legacy folders are protected independently, because an old launcher can run a newer server.
+- **Removable:** other validated server folders, their matching legacy folders, and regular `code-<40-character commit>` launchers that are neither newest nor running.
+- **Preserved for review:** malformed names, symlinks, and legacy entries without a matching installed server.
+
+An existing `lru.json` is backed up and replaced to match the servers that remain. The backup does not restore deleted servers.
+
+### Codex
+
+An old Codex folder is removable only when all of these are true:
+
+- VS Code has marked it obsolete.
+- No VS Code profile on the host registers it.
+- A registered replacement is installed.
+- No detected process references it.
+- Every running extension host started after the replacement was installed.
+
+Version numbers are not compared, so a version you rolled back to stays protected. Cached downloads are removable when their version is not registered and they are either marked obsolete or more than 24 hours old. VS Code’s own extension records are never modified.
+
+Other extensions, settings, logs and persistent data are outside the deletion scope.
+
+### Limits
+
+Each cleanup scans again before starting and checks every entry again before deleting it. Removal is permanent. If a deletion fails partway, earlier deletions are not undone; click **Refresh** to see the current state.
+
+Process detection uses Linux `/proc` and is best effort. If your processes cannot be inspected, cleanup stops. VS Code’s installer does not share a lock with this extension, so avoid connecting other VS Code windows to the same account during cleanup.
 
 ## Build from source
 
-The runtime JavaScript needs no compilation or third-party dependencies. Use `npm run package` to create the Marketplace VSIX. Packaging requires Node.js and npm; the development checkout also uses Python 3 to export the release files before running the VS Code extension packaging tool. The resulting VSIX can be installed through VS Code’s Extensions panel.
+The runtime JavaScript needs no compilation or third-party dependencies. Run `npm run package` to create the VSIX. Packaging requires Node.js and npm.
 
 ## Support
 

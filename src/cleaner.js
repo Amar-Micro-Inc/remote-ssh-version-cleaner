@@ -1,8 +1,8 @@
 /**
  * Copyright (c) 2026 Amar Micro Inc. Licensed under MIT; see LICENSE.
  * Designer: Jacques Amar
- * Release version: 0.5.8
- * Last updated: 2026-11-11
+ * Release version: 0.6.3
+ * Last updated: 2026-12-16
  *
  * Filesystem cleanup policy for VS Code Stable servers on a Linux SSH host.
  * Scan validated installations, keep the newest release and active resources,
@@ -33,6 +33,14 @@ async function directory(p) {
   const s = await stat(p);
   if (!s?.isDirectory() || s.isSymbolicLink())
     throw new Error(`Unsafe directory: ${p}`);
+}
+
+// Validate every ancestor so a symlink cannot redirect cleanup outside the chosen root.
+async function ancestors(root) {
+  for (let p = root; ; p = path.dirname(p)) {
+    await directory(p);
+    if (path.dirname(p) === p) break;
+  }
 }
 
 // Read metadata only from regular files, never through a symlink.
@@ -101,12 +109,7 @@ async function activeCommits() {
 // Unknown launcher/legacy entries remain REVIEW; LRU contains kept servers only.
 async function scan(root, active = new Set()) {
   root = path.resolve(root);
-
-  // Validate every ancestor so a symlink cannot redirect cleanup outside the chosen root.
-  for (let p = root; ; p = path.dirname(p)) {
-    await directory(p);
-    if (path.dirname(p) === p) break;
-  }
+  await ancestors(root);
 
   const servers = path.join(root, "cli", "servers");
   await directory(path.join(root, "cli"));
@@ -286,4 +289,14 @@ async function apply(plan, getActive = activeCommits) {
   return deleted;
 }
 
-module.exports = { scan, apply, activeCommits, processReferences, signature };
+module.exports = {
+  scan,
+  apply,
+  activeCommits,
+  processReferences,
+  signature,
+  stat,
+  directory,
+  json,
+  ancestors,
+};

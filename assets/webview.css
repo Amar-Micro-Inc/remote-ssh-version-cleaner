@@ -174,3 +174,46 @@ ul {
 li {
   margin: 8px 0;
 }
+
+h3 {
+  font-size: 15px;
+  margin: 0;
+}
+
+.cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 20px 0;
+}
+
+.card {
+  flex: 1;
+  min-width: 220px;
+  padding: 16px;
+  text-align: left;
+  color: var(--vscode-editor-foreground);
+  background: transparent;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 6px;
+}
+
+.card:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.card strong {
+  display: block;
+  font-size: 22px;
+}
+
+.card[aria-pressed="true"] {
+  border: 2px solid var(--vscode-focusBorder);
+  padding: 15px;
+}
+
+.panel {
+  padding: 20px;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 6px;
+}

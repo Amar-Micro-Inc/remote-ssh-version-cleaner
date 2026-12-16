@@ -1,13 +1,14 @@
 /**
  * Copyright (c) 2026 Amar Micro Inc. Licensed under MIT; see LICENSE.
  * Designer: Jacques Amar
- * Release version: 0.5.8
- * Last updated: 2026-11-11
+ * Release version: 0.6.3
+ * Last updated: 2026-12-16
  *
  * Local installation guidance and Remote SSH cleanup review UI.
  * A read-only startup scan updates the status button. Opening the view scans
  * again; review and explicit confirmation lead to cleaner.apply(), followed by
- * a fresh scan of remaining entries. The extension host owns cleanup and state;
+ * a fresh scan of remaining entries. Servers and Codex have separate panels,
+ * reviews and confirmations; one never deletes the other's files. The extension host owns cleanup and state;
  * the webview only displays results and sends button actions.
  */
 
@@ -18,6 +19,19 @@ const os = require("node:os");
 const path = require("node:path");
 const { randomBytes } = require("node:crypto");
 const cleaner = require("./cleaner");
+const codex = require("./codex");
+const codexView = require("./codex-view");
+const {
+  escape,
+  formatSize,
+  section,
+  pathList,
+  removedList,
+  notice,
+} = require("./view-helpers");
+
+// Warn below roughly the space two Codex upgrades need.
+const LOW_SPACE = 3 * 1024 ** 3;
 
 const appIcon =
   "data:image/png;base64," +
@@ -30,16 +44,6 @@ const webviewCss = require("node:fs").readFileSync(
   path.join(__dirname, "..", "assets", "webview.css"),
   "utf8",
 );
-
-// Escape host metadata and paths before inserting them into webview HTML.
-const escape = (value) =>
-  String(value).replace(
-    /[&<>"']/g,
-    (c) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        c
-      ],
-  );
 
 // Summarize each resource independently: running old entries do not block
 // cleanup of other obsolete entries. Review entries remain outside deletion.
@@ -71,13 +75,12 @@ function inventorySummary(plan) {
   return messages.join(" ");
 }
 
-// Render the current review, confirmation, or result state with nonce-restricted
-// scripts/styles and separate server, launcher, and legacy resource lists.
-function page(state, version) {
-  const nonce = randomBytes(18).toString("base64");
+// Render the VS Code server panel: totals, review, confirmation, results and inventory.
+function serverPanel(state) {
   const plan = state.plan;
   const deletions = plan?.items.filter((x) => x.action === "DELETE") || [];
   const servers = plan?.items.filter((x) => x.kind === "server") || [];
+  const confirming = state.confirm === "servers";
   const removalBreakdown = [
     ["server", "server folder", "server folders"],
     ["launcher", "launcher file", "launcher files"],
@@ -88,32 +91,6 @@ function page(state, version) {
       return `${count} ${count === 1 ? singular : plural}`;
     })
     .join(" · ");
-
-  const section = (kind, title, description) => {
-    const items = plan?.items.filter((x) => x.kind === kind) || [];
-    const articles = items.map((x) => `
-      <article>
-        <div class="row">
-          <strong>${escape(x.version ? "v" + x.version : path.basename(x.path))}</strong>
-          <span class="badge ${x.action.toLowerCase()}">${{
-            KEEP: "Keep",
-            DELETE: "Remove",
-            REVIEW: "Review · preserved",
-          }[x.action]}</span>
-        </div>
-        <p>${escape(x.reason)}</p>
-        <code>${escape(x.path)}</code>
-      </article>
-    `).join("");
-
-    return `
-      <section>
-        <h2>${title} <span class="count">${items.length}</span></h2>
-        <p class="muted">${description}</p>
-        ${items.length ? articles : "<p>None found.</p>"}
-      </section>
-    `;
-  };
 
   const errorNotice = state.error ? `
     <div class="notice error" role="alert">
@@ -138,53 +115,91 @@ function page(state, version) {
     </div>
   ` : "";
 
-  const scanDescription = plan
-    ? `Last scanned ${escape(state.scanned)} · ${
-        state.confirm
-          ? "Review the exact removal list below."
-          : "Running resources and the newest server are protected."
-      }`
-    : "Inspect this host before cleaning.";
-
-  const confirmation = state.confirm ? `
+  const confirmation = confirming ? `
     <section class="notice">
-      <h2>Confirm permanent removal</h2>
+      <h3>Confirm permanent removal</h3>
       <p>These ${deletions.length} entries will be permanently deleted: ${escape(removalBreakdown)}. Extensions and settings are preserved. Running resources are checked again before removal.</p>
-      <ul>
-        ${deletions.map((x) => `<li><code>${escape(x.path)}</code></li>`).join("")}
-      </ul>
+      ${pathList(deletions.map((x) => x.path))}
       <p>Avoid starting another VS Code connection to this account during cleanup.</p>
       <button data-action="confirm">Delete ${deletions.length} obsolete entries</button>
       <button class="secondary" data-action="cancel">Cancel</button>
     </section>
   ` : "";
 
-  const removedEntries = state.removed?.length ? `
-    <section class="notice">
-      <h2>Removed ${state.removed.length} entries</h2>
-      <ul>
-        ${state.removed.map((p) => `<li><code>${escape(p)}</code></li>`).join("")}
-      </ul>
-    </section>
-  ` : "";
-
   const inventory = plan ? [
     section(
+      plan,
       "server",
       "Installed servers",
       "Server versions installed on this host, with the reason each folder is kept or removable.",
     ),
     section(
+      plan,
       "launcher",
       "Launcher files",
       "Separate executables, not installed server versions. An old launcher can run a newer server.",
     ),
     section(
+      plan,
       "legacy",
       "Legacy server folders",
       "Older installation layout. Unknown entries are preserved for review.",
     ),
   ].join("") : "";
+
+  return `
+    <div class="panel" id="server-panel">
+      <div class="toolbar">
+        <h2>VS Code Servers</h2>
+        <button
+          data-action="review"
+          ${state.busy || !deletions.length || confirming ? "disabled" : ""}
+        >Review cleanup (${deletions.length})</button>
+      </div>
+      ${errorNotice}
+      ${notice(state.message)}
+      ${summary}
+      ${confirmation}
+      ${removedList(state.removed)}
+      ${inventory}
+    </div>
+  `;
+}
+
+// Render the shared header and cards, then only the selected panel, with
+// nonce-restricted scripts and styles.
+function page(state, version) {
+  const nonce = randomBytes(18).toString("base64");
+  const plan = state.plan;
+  const serverCount =
+    plan?.items.filter((x) => x.action === "DELETE").length || 0;
+  const serverText = state.error
+    ? "Needs attention"
+    : !plan
+      ? "Not checked"
+      : serverCount
+        ? `${serverCount} ${serverCount === 1 ? "entry" : "entries"} to remove`
+        : "Nothing to remove";
+  const showCodex = state.tab === "codex";
+
+  const card = (action, title, text, selected) => `
+    <button
+      class="card"
+      data-action="${action}"
+      aria-pressed="${selected}"
+      ${state.busy ? "disabled" : ""}
+    >
+      <span>${title}</span>
+      <strong>${escape(text)}</strong>
+    </button>
+  `;
+
+  const scanDescription = [
+    state.scanned
+      ? `Last scanned ${escape(state.scanned)}`
+      : "Inspect this host before cleaning.",
+    Number.isFinite(state.free) ? `${formatSize(state.free)} free disk space` : "",
+  ].filter(Boolean).join(" · ");
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -209,7 +224,7 @@ ${webviewCss}
         <div class="brand">
           <img src="${appIcon}" alt="Remote SSH Version Cleaner" width="88" height="88">
           <div>
-            <h1>Clean Old VS Code Server Versions</h1>
+            <h1>Clean Old VS Code and Codex Versions</h1>
             <p class="byline">by Amar Micro Inc.</p>
           </div>
         </div>
@@ -217,28 +232,21 @@ ${webviewCss}
         <code>${escape(plan?.root || state.root)}</code>
       </header>
 
-      <div role="status" aria-live="polite">
-        ${state.busy ? `<div class="notice">${escape(state.busy)}</div>` : ""}
-        ${state.message ? `<div class="notice">${escape(state.message)}</div>` : ""}
-      </div>
-
-      ${errorNotice}
-      ${summary}
-
       <div class="toolbar">
         <p class="muted">${scanDescription}</p>
-        <div>
-          <button class="secondary" data-action="refresh" ${state.busy ? "disabled" : ""}>Refresh</button>
-          <button
-            data-action="review"
-            ${state.busy || !deletions.length || state.confirm ? "disabled" : ""}
-          >Review cleanup (${deletions.length})</button>
-        </div>
+        <button class="secondary" data-action="refresh" ${state.busy ? "disabled" : ""}>Refresh</button>
       </div>
 
-      ${confirmation}
-      ${removedEntries}
-      ${inventory}
+      <div role="status" aria-live="polite">
+        ${notice(state.busy)}
+      </div>
+
+      <div class="cards">
+        ${card("show-servers", "VS Code Servers", serverText, !showCodex)}
+        ${card("show-codex", "Codex", codexView.cardText(state), showCodex)}
+      </div>
+
+      ${showCodex ? codexView.panel(state) : serverPanel(state)}
     </main>
 
     <script nonce="${nonce}">
@@ -259,8 +267,8 @@ ${webviewCss}
 // local server directories or execute cleanup outside the Linux SSH host.
 function activateLocalSetup(context) {
   const button = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
-  button.text = "$(remote) Set Up Server Cleaner";
-  button.tooltip = "Install the cleaner on your SSH hosts using VS Code";
+  button.text = "$(trash) Cleaner Setup";
+  button.tooltip = "Remote SSH Version Cleaner: set up cleaning on your SSH hosts. Nothing on this computer is deleted.";
   button.command = "remoteServerCleaner.clean";
   button.show();
   context.subscriptions.push(button);
@@ -384,10 +392,13 @@ function activate(context) {
   let statusRevision = 0;
 
   // Summarize removable resources; an inspection failure means availability is unknown.
-  const updateStatus = (plan, error) => {
+  const updateStatus = (plan, error, codexPlan, free) => {
     const entries =
       plan?.items.filter((item) => item.action === "DELETE") || [];
-    button.color = entries.length
+    const codexAttention =
+      codexView.removable(codexPlan).length ||
+      (free < LOW_SPACE && codexView.waiting(codexPlan).length);
+    button.color = entries.length || codexAttention
       ? new vscode.ThemeColor("editorWarning.foreground")
       : undefined;
     button.tooltip = error
@@ -395,6 +406,8 @@ function activate(context) {
       : plan
         ? `${inventorySummary(plan)} Click to inspect this host.`
         : "Checking for obsolete VS Code server entries…";
+    const codexText = codexView.summary(codexPlan);
+    if (codexText) button.tooltip += ` ${codexText}`;
   };
 
   context.subscriptions.push({
@@ -416,46 +429,93 @@ function activate(context) {
       panel.webview.html = page(state, context.extension.packageJSON.version);
   };
 
+  // Protect the Codex copy loaded in this window as well as those seen in /proc.
+  const codexUsage = async () => {
+    const used = await codex.usage();
+    const loaded = vscode.extensions.getExtension("openai.chatgpt")?.extensionUri;
+    if (loaded) used.names.add(path.basename(loaded.fsPath));
+    return used;
+  };
+
+  // Keep Codex inspection failures separate so server cleanup remains available.
+  const scanCodex = async () => {
+    const result = { plan: null, error: null, free: await codex.freeSpace(root) };
+    try {
+      result.plan = await codex.scan(root, await codexUsage());
+    } catch (error) {
+      result.error = error.message;
+    }
+    return result;
+  };
+
   // Discard the previous plan before inspection so failures cannot leave stale results.
   const scan = async () => {
     state.plan = null;
+    state.codex = null;
+    const found = await scanCodex();
+    state.codex = found.plan;
+    state.codexError = found.error;
+    state.free = found.free;
+    state.scanned = new Date().toLocaleTimeString();
     const plan = await cleaner.scan(root, await cleaner.activeCommits());
     state.plan = plan;
-    updateStatus(plan);
-    state.scanned = new Date().toLocaleTimeString();
+    updateStatus(plan, null, state.codex, state.free);
   };
 
-  // Serialize view actions and require the review state before accepting confirmation.
-  // After apply, replace the deletion plan with a fresh inventory of what remains.
+  // Serialize view actions. Each panel accepts confirmation only for its own review,
+  // and every cleanup ends with a fresh inventory of what remains.
   const run = async (action) => {
     if (state.busy) return;
 
-    if (action === "review") {
-      if (state.plan?.items.some((x) => x.action === "DELETE"))
-        state.confirm = true;
+    if (["show-servers", "show-codex"].includes(action)) {
+      state.tab = action === "show-codex" ? "codex" : "servers";
+      state.confirm = null;
+      render();
+      return;
+    }
+
+    if (["review", "codex-review"].includes(action)) {
+      const target = action === "review" ? "servers" : "codex";
+      const plan = target === "codex" ? state.codex : state.plan;
+      if (plan?.items.some((x) => x.action === "DELETE")) {
+        state.tab = target;
+        state.confirm = target;
+      }
       render();
       return;
     }
 
     if (action === "cancel") {
-      state.confirm = false;
+      state.confirm = null;
       render();
       return;
     }
 
-    if (!["refresh", "confirm"].includes(action)) return;
-    if (action === "confirm" && (!state.confirm || !state.plan)) return;
+    if (!["refresh", "confirm", "codex-confirm"].includes(action)) return;
+    if (action === "confirm" && (state.confirm !== "servers" || !state.plan))
+      return;
+    if (
+      action === "codex-confirm" &&
+      (state.confirm !== "codex" || !state.codex)
+    )
+      return;
 
     statusRevision++;
     updateStatus();
-    const applying = action === "confirm";
-    state.confirm = false;
+    const serverPlan = action === "confirm" ? state.plan : null;
+    const codexPlan = action === "codex-confirm" ? state.codex : null;
+    state.confirm = null;
     state.error = null;
     state.message = null;
     state.removed = [];
-    state.busy = applying
-      ? "Cleaning obsolete entries…"
-      : "Inspecting installed servers…";
+    state.codexFailure = null;
+    state.codexMessage = null;
+    state.codexRemoved = [];
+    state.busy = codexPlan
+      ? "Removing old Codex versions…"
+      : serverPlan
+        ? "Cleaning obsolete entries…"
+        : "Inspecting this host…";
     render();
 
     try {
@@ -467,20 +527,32 @@ function activate(context) {
           "Connect to a Linux host using Remote SSH and install this extension on that host.",
         );
 
-      if (applying) {
-        const plan = state.plan;
+      if (codexPlan) {
+        // Report a Codex failure in its own panel, then rescan what remains.
+        try {
+          await codex.apply(codexPlan, codexUsage, (p) =>
+            state.codexRemoved.push(p),
+          );
+          state.codexMessage = "Codex cleanup complete.";
+        } catch (e) {
+          state.codexFailure = e.message;
+        }
+      }
+
+      if (serverPlan) {
         state.plan = null;
-        state.removed = await cleaner.apply(plan);
+        state.removed = await cleaner.apply(serverPlan);
         state.message = `Deletion complete. Removed ${state.removed.length} obsolete entries. Checking what remains…`;
         render();
       }
 
       await scan();
-      state.message = `${applying ? "Cleanup complete. " : ""}${inventorySummary(state.plan)}`;
+      state.message = `${serverPlan ? "Cleanup complete. " : ""}${inventorySummary(state.plan)}`;
     } catch (e) {
       state.plan = null;
+      state.message = null;
       state.error = e.message;
-      updateStatus(null, e);
+      updateStatus(null, e, state.codex, state.free);
     } finally {
       state.busy = null;
       render();
@@ -488,13 +560,17 @@ function activate(context) {
   };
 
   // Reuse one panel and retain operation state across closing/reopening the view.
-  const open = async () => {
+  const open = async (tab) => {
+    if (!state) state = { root, busy: null, plan: null, tab: "servers" };
+    if (tab === "codex" && !state.busy) {
+      state.tab = tab;
+      state.confirm = null;
+      render();
+    }
     if (panel) {
       panel.reveal();
       return;
     }
-
-    if (!state) state = { root, busy: null, plan: null };
 
     panel = vscode.window.createWebviewPanel(
       "remoteServerCleaner",
@@ -529,22 +605,58 @@ function activate(context) {
   };
 
   if (process.platform === "linux" && vscode.env.remoteName === "ssh-remote") {
-    // Startup inspection never deletes; ignore its result if newer work has started.
-    const revision = ++statusRevision;
-    updateStatus();
-    void (async () => {
+    // Notify once per distinct finding in this window; the button keeps showing it.
+    let notified = "";
+    const notify = async ({ plan, free }) => {
+      const removable = codexView.removable(plan);
+      const low = free !== null && free < LOW_SPACE;
+      const entries = [...removable, ...(low ? codexView.waiting(plan) : [])];
+      const key = entries.map((item) => item.path + item.action).join("\n");
+      if (!entries.length || key === notified || panel) return;
+      notified = key;
+      const space = free === null ? "" : ` ${formatSize(free)} of disk space is free.`;
+      const choice = await vscode.window.showWarningMessage(
+        `${codexView.summary(plan)}${space}`,
+        "Review Cleanup",
+      );
+      if (choice) await open("codex");
+    };
+
+    // Background inspection never deletes; ignore its result if newer work has started.
+    const check = async () => {
+      if (state?.busy) return;
+      const revision = ++statusRevision;
+      updateStatus();
+      const found = await scanCodex();
+      let plan = null;
+      let failure = null;
       try {
-        const plan = await cleaner.scan(root, await cleaner.activeCommits());
-        if (revision === statusRevision) updateStatus(plan);
+        plan = await cleaner.scan(root, await cleaner.activeCommits());
       } catch (error) {
-        if (revision === statusRevision) updateStatus(null, error);
+        failure = error;
       }
-    })();
+      if (revision !== statusRevision) return;
+      updateStatus(plan, failure, found.plan, found.free);
+      await notify(found);
+    };
+    void check();
+
+    // An upgrade can fill the disk mid-session, so recheck after extensions change.
+    let timer;
+    context.subscriptions.push(
+      vscode.extensions.onDidChange(() => {
+        clearTimeout(timer);
+        timer = setTimeout(() => void check(), 5000);
+      }),
+      { dispose: () => clearTimeout(timer) },
+    );
   }
 
   for (const command of ["clean", "preview"])
     context.subscriptions.push(
-      vscode.commands.registerCommand(`remoteServerCleaner.${command}`, open),
+      vscode.commands.registerCommand(`remoteServerCleaner.${command}`, () =>
+        open(),
+      ),
     );
 }
 
